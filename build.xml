@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    build.xml — Ant-Build für das F-Style KPI-Dashboard
+    =====================================================
+
+    Voraussetzungen:
+      - Apache Ant 1.9+
+      - JDK 8+  (javac im PATH oder ANT_HOME korrekt)
+      - lib/ enthält:
+          ojdbc11.jar  (oder ojdbc8.jar für JDK 8)
+          f-style-swing.jar  (alle com.dan.*-Komponenten)
+
+    Targets:
+      ant compile   — kompiliert alle Quellen nach build/classes/
+      ant jar       — erzeugt dist/dashboard.jar (runnable)
+      ant run       — startet das Dashboard direkt via Ant
+      ant clean     — löscht build/ und dist/
+      ant all       — clean + compile + jar  (Standard-Target)
+
+    Start nach dem Build:
+      java -jar dist/dashboard.jar
+    oder mit explizitem Classpath (falls JAR kein fat-jar):
+      java -cp dist/dashboard.jar:lib/ojdbc11.jar:lib/f-style-swing.jar \
+           com.dan.dashboard.DashboardDemo
+-->
+<project name="FStyleDashboard" default="all" basedir=".">
+
+    <!-- ── Eigenschaften ──────────────────────────────────────────────────── -->
+    <property name="src.dir"     value="src"/>
+    <property name="build.dir"   value="build"/>
+    <property name="classes.dir" value="${build.dir}/classes"/>
+    <property name="dist.dir"    value="dist"/>
+    <property name="lib.dir"     value="lib"/>
+    <property name="jar.name"    value="dashboard.jar"/>
+    <property name="main.class"  value="com.dan.dashboard.DashboardDemo"/>
+
+    <!-- Java 8 Kompatibilität -->
+    <property name="javac.source" value="8"/>
+    <property name="javac.target" value="8"/>
+
+    <!-- ── Classpath ──────────────────────────────────────────────────────── -->
+    <path id="compile.classpath">
+        <fileset dir="${lib.dir}" includes="*.jar"/>
+    </path>
+
+    <path id="run.classpath">
+        <pathelement location="${dist.dir}/${jar.name}"/>
+        <fileset dir="${lib.dir}" includes="*.jar"/>
+    </path>
+
+    <!-- ── clean ──────────────────────────────────────────────────────────── -->
+    <target name="clean" description="Löscht Build- und Dist-Verzeichnisse">
+        <delete dir="${build.dir}"/>
+        <delete dir="${dist.dir}"/>
+        <echo>Clean abgeschlossen.</echo>
+    </target>
+
+    <!-- ── init ───────────────────────────────────────────────────────────── -->
+    <target name="init">
+        <mkdir dir="${classes.dir}"/>
+        <mkdir dir="${dist.dir}"/>
+    </target>
+
+    <!-- ── compile ────────────────────────────────────────────────────────── -->
+    <target name="compile" depends="init"
+            description="Kompiliert alle Java-Quellen nach build/classes/">
+        <javac
+            srcdir="${src.dir}"
+            destdir="${classes.dir}"
+            source="${javac.source}"
+            target="${javac.target}"
+            encoding="UTF-8"
+            includeantruntime="false"
+            debug="true"
+            debuglevel="lines,vars,source">
+            <classpath refid="compile.classpath"/>
+            <compilerarg value="-Xlint:unchecked"/>
+        </javac>
+        <echo>Kompilierung abgeschlossen: ${classes.dir}</echo>
+    </target>
+
+    <!-- ── jar ────────────────────────────────────────────────────────────── -->
+    <!--
+        Erzeugt ein "thin JAR" — Dashboard-Code + alle lib/*.jar
+        werden per Class-Path-Manifest-Eintrag referenziert.
+
+        Alternativ: fat-jar-Target weiter unten für Single-JAR-Deployment.
+    -->
+    <target name="jar" depends="compile"
+            description="Erzeugt dist/dashboard.jar (thin JAR mit Manifest)">
+
+        <!-- Manifest-Class-Path: alle JARs aus lib/ relativ zu dist/ -->
+        <pathconvert property="manifest.classpath" pathsep=" ">
+            <path>
+                <fileset dir="${lib.dir}" includes="*.jar"/>
+            </path>
+            <chainedmapper>
+                <flattenmapper/>
+                <globmapper from="*" to="../lib/*"/>
+            </chainedmapper>
+        </pathconvert>
+
+        <jar destfile="${dist.dir}/${jar.name}"
+             basedir="${classes.dir}">
+            <manifest>
+                <attribute name="Main-Class"  value="${main.class}"/>
+                <attribute name="Class-Path"  value="${manifest.classpath}"/>
+                <attribute name="Built-By"    value="com.dan"/>
+                <attribute name="Implementation-Title"   value="F-Style KPI-Dashboard"/>
+                <attribute name="Implementation-Version" value="1.0.0"/>
+            </manifest>
+        </jar>
+
+        <echo>JAR erzeugt: ${dist.dir}/${jar.name}</echo>
+        <echo>Starten mit: java -jar ${dist.dir}/${jar.name}</echo>
+    </target>
+
+    <!-- ── fat-jar ────────────────────────────────────────────────────────── -->
+    <!--
+        Single-JAR: enthält alle lib/*.jar entpackt.
+        Vorteil: eine einzige Datei, kein lib/-Ordner nötig.
+        Nachteil: größer, Oracle-JDBC-Lizenz erlaubt Redistribution im eigenen Produkt.
+        Aufruf: ant fat-jar
+    -->
+    <target name="fat-jar" depends="compile"
+            description="Erzeugt dist/dashboard-fat.jar (alle Abhängigkeiten enthalten)">
+        <jar destfile="${dist.dir}/dashboard-fat.jar">
+            <!-- Dashboard-Klassen -->
+            <fileset dir="${classes.dir}"/>
+            <!-- Alle lib-JARs entpacken und einschließen -->
+            <zipgroupfileset dir="${lib.dir}" includes="*.jar"/>
+            <manifest>
+                <attribute name="Main-Class" value="${main.class}"/>
+                <attribute name="Built-By"   value="com.dan"/>
+                <attribute name="Implementation-Title"   value="F-Style KPI-Dashboard"/>
+                <attribute name="Implementation-Version" value="1.0.0"/>
+            </manifest>
+        </jar>
+        <echo>Fat-JAR erzeugt: ${dist.dir}/dashboard-fat.jar</echo>
+    </target>
+
+    <!-- ── run ────────────────────────────────────────────────────────────── -->
+    <target name="run" depends="jar"
+            description="Startet das Dashboard direkt nach dem Build">
+        <java jar="${dist.dir}/${jar.name}"
+              fork="true"
+              failonerror="true">
+            <classpath refid="run.classpath"/>
+            <!-- Heap für Charts und Oracle-Treiber -->
+            <jvmarg value="-Xmx256m"/>
+            <!-- Glatte Schriftdarstellung auf Windows -->
+            <jvmarg value="-Dawt.useSystemAAFontSettings=on"/>
+            <jvmarg value="-Dswing.aatext=true"/>
+        </java>
+    </target>
+
+    <!-- ── all ────────────────────────────────────────────────────────────── -->
+    <target name="all" depends="clean, compile, jar"
+            description="Kompletter Build: clean + compile + jar">
+        <echo>====================================</echo>
+        <echo>  F-Style Dashboard Build fertig!  </echo>
+        <echo>  Start: java -jar ${dist.dir}/${jar.name}</echo>
+        <echo>====================================</echo>
+    </target>
+
+</project>
